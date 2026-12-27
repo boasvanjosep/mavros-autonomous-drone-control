@@ -1,10 +1,10 @@
-# Arsitektur Sistem & Mekanisme Kontrol
+# Architecture & Control Design
 
-Dokumen ini menjelaskan desain perangkat lunak, antarmuka **MAVROS** (hasil eksplorasi source code plugin), strategi kontrol gerak, serta analisis *trade-off* pada package `lw_motion_pkg`.
+This document details the **MAVROS C++ plugin audit**, software architecture, mathematical formulation, and engineering trade-offs behind `lw_motion_pkg`.
 
-## 1. Gambaran Arsitektur
+## 1. Software Architecture
 
-Node utama [`lw1_final.py`](../lw_motion_pkg/scripts/lw1_final.py) membungkus seluruh komunikasi ROS 1 ↔ MAVROS ↔ FCU (ArduPilot/PX4 SITL) dalam satu class `MAVROSNode`. Pendekatan *Object-Oriented Programming* (OOP) ini memisahkan callback sensor, perintah gerak, dan prosedur keamanan (*failsafe*) agar kode mudah dirawat dan dikembangkan.
+The main flight controller node ([`lw1_final.py`](../lw_motion_pkg/scripts/lw1_final.py)) encapsulates all **ROS 1 ↔ MAVROS ↔ FCU** interactions inside the `MAVROSNode` class. Separating telemetry callbacks, actuation routines, and shutdown safety logic makes the controller modular, testable, and easier to extend toward trajectory planning or perception-in-the-loop autonomy.
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
     SP_VEL --> FCU
 ```
 
-### Sequence Eksekusi Misi
+### Mission Execution Sequence
 
 ```mermaid
 sequenceDiagram
@@ -45,107 +45,118 @@ sequenceDiagram
     participant M as MAVROS
     participant F as FCU (SITL)
 
-    loop Hingga connected == true
+    loop Until connected == true
         M-->>N: mavros/state
     end
 
-    N->>M: mavros/set_mode (GUIDED)
-    M->>F: Set mode GUIDED
+    N->>M: mavros/set_mode ("GUIDED")
+    M->>F: Switch flight mode
 
-    loop Hingga armed == true
+    loop Until armed == true
         N->>M: mavros/cmd/arming (true)
         M->>F: Arm motors
     end
 
     N->>M: mavros/cmd/takeoff (target_alt)
-    M->>F: Takeoff otomatis
-    Note over N: sleep(5s) untuk stabilisasi
+    M->>F: Autonomous takeoff
+    Note over N: sleep(5s) stabilization
 
-    loop 3 Waypoint (d,0), (d,d), (0,d) + yaw 0°, 90°, 180°
+    loop 3 Waypoints: (d,0), (d,d), (0,d) · yaw 0°, 90°, 180°
         N->>M: PoseStamped @ 20 Hz
         M-->>N: local_position/pose (feedback)
-        Note over N: Lanjut saat jarak Euclidean < 0.3 m
+        Note over N: Break when ||p_target - p_curr|| < 0.3 m
     end
 
-    loop Durasi 4 detik
+    loop Duration = 4 s
         N->>M: Twist (-0.5, -0.5, 0.1) @ 20 Hz
     end
-    N->>M: Twist (0, 0, 0) (berhenti)
+    N->>M: Twist (0, 0, 0) (zero-velocity brake)
 
-    N->>M: Hover di posisi akhir (reach_position)
-    Note over N,F: Saat Ctrl+C / shutdown: panggil mavros/cmd/land
+    N->>M: Hold final pose (reach_position)
+    Note over N,F: On Ctrl+C / shutdown: invoke mavros/cmd/land
 ```
 
 ---
 
-## 2. Eksplorasi Plugin MAVROS
+## 2. MAVROS C++ Plugin Audit
 
-Pemetaan *topic*, *message*, dan *service* dilakukan langsung melalui source code plugin MAVROS (`roscd mavros/src/plugins`).
+Before implementing the controller, the underlying **MAVROS** plugin sources (`roscd mavros/src/plugins`) were inspected directly to confirm exact topic/service names, message definitions, and command semantics.
 
-| No | File Plugin | Topic / Service | Peran dalam Sistem |
+| No | Plugin Source | Exposed Interface | Role in Controller |
 | :---: | :--- | :--- | :--- |
-| 1 | `sys_status.cpp` | `mavros/state` | Memantau status koneksi ke FCU dan status *arming* |
-| 2 | `setpoint_pose.cpp` | `mavros/setpoint_position/local` | Mengirim target koordinat lokal `(x, y, z)` dan orientasi |
-| 3 | `setpoint_velocity.cpp` | `mavros/setpoint_velocity/cmd_vel_unstamped` | Mengirim perintah gerak berbasis kecepatan linear |
-| 4 | `command.cpp` | `mavros/cmd/arming`, `takeoff`, `land` | Eksekusi perintah diskret berbasis *service* |
-| 5 | `sys_mode.cpp` | `mavros/set_mode` | Mengubah mode terbang drone ke `GUIDED` |
+| 1 | `sys_status.cpp` | Topic: `mavros/state` | Monitors FCU connectivity (`connected`) and motor state (`armed`) |
+| 2 | `setpoint_pose.cpp` | Topic: `mavros/setpoint_position/local` | Streams local Cartesian position targets `(x, y, z)` and orientation |
+| 3 | `setpoint_velocity.cpp` | Topic: `mavros/setpoint_velocity/cmd_vel_unstamped` | Streams linear velocity commands `(vx, vy, vz)` |
+| 4 | `command.cpp` | Services: `mavros/cmd/arming`, `takeoff`, `land` | Executes discrete, one-shot flight-state commands |
+| 5 | `sys_mode.cpp` | Service: `mavros/set_mode` | Transitions the FCU flight mode to `GUIDED` |
 
 ---
 
-## 3. Antarmuka Topic & Service
+## 3. Topic & Service Contract
 
-| Nama | Jenis | Tipe Message / Service | Alasan Dipilih |
+| Interface | Type | Message / Service | Selection Rationale |
 | :--- | :--- | :--- | :--- |
-| `mavros/state` | Topic (Sub) | `mavros_msgs/State` | Memastikan FCU sudah terhubung dan motor berstatus *armed* sebelum perintah terbang dikirim |
-| `mavros/local_position/pose` | Topic (Sub) | `geometry_msgs/PoseStamped` | Menyediakan feedback posisi `(x, y, z)` *real-time* untuk perhitungan jarak Euclidean menuju target |
-| `mavros/setpoint_position/local` | Topic (Pub) | `geometry_msgs/PoseStamped` | Stabil untuk navigasi *waypoint* presisi dan mendukung orientasi *yaw* |
-| `mavros/setpoint_velocity/cmd_vel_unstamped` | Topic (Pub) | `geometry_msgs/Twist` | Sederhana dan langsung untuk perintah kecepatan linear (m/s) |
-| `mavros/set_mode` | Service | `mavros_msgs/SetMode` | Memindahkan drone ke mode `GUIDED` agar dapat menerima perintah dari ROS |
-| `mavros/cmd/arming` | Service | `mavros_msgs/CommandBool` | Mengaktifkan motor sebelum *takeoff* |
-| `mavros/cmd/takeoff` | Service | `mavros_msgs/CommandTOL` | Melakukan lepas landas otomatis ke ketinggian target |
-| `mavros/cmd/land` | Service | `mavros_msgs/CommandTOL` | *Failsafe* pendaratan otomatis di `shutdown_handler()` saat node dihentikan |
+| `mavros/state` | Subscriber | `mavros_msgs/State` | Gates arming and takeoff until FCU connection and armed state are confirmed |
+| `mavros/local_position/pose` | Subscriber | `geometry_msgs/PoseStamped` | Real-time local pose feedback `(x, y, z)` for closed-loop convergence checks |
+| `mavros/setpoint_position/local` | Publisher | `geometry_msgs/PoseStamped` | Reliable point-to-point navigation with full Quaternion yaw support |
+| `mavros/setpoint_velocity/cmd_vel_unstamped` | Publisher | `geometry_msgs/Twist` | Minimal overhead for direct linear velocity actuation (m/s) |
+| `mavros/set_mode` | Service | `mavros_msgs/SetMode` | Switches flight mode into `GUIDED` for companion-computer control |
+| `mavros/cmd/arming` | Service | `mavros_msgs/CommandBool` | Arms motors prior to autonomous takeoff |
+| `mavros/cmd/takeoff` | Service | `mavros_msgs/CommandTOL` | Commands controlled vertical ascent to `~takeoff_altitude` |
+| `mavros/cmd/land` | Service | `mavros_msgs/CommandTOL` | Invoked by `shutdown_handler()` as a safety failsafe on exit |
 
 ---
 
-## 4. Detail Message & Mekanisme Kontrol
+## 4. Control Formulation & Message Design
 
-### Field Utama yang Digunakan
+### Closed-Loop Position Control (`geometry_msgs/PoseStamped`)
 
-1. **`geometry_msgs/PoseStamped`** *(kontrol posisi)*
-   - `pose.position` (`x`, `y`, `z`): target koordinat lokal dalam meter.
-   - `pose.orientation` (`x`, `y`, `z`, `w`): orientasi *Quaternion* hasil konversi sudut *yaw* (derajat → radian) melalui `tf.transformations.quaternion_from_euler()`.
-   - `header.stamp`: penanda waktu (*timestamp*) pesan. *Catatan: pada versi `lw1_final.py` saat ini, `header.stamp` belum diisi secara eksplisit dan dapat ditambahkan bila dibutuhkan oleh controller/PX4.*
-2. **`geometry_msgs/Twist`** *(kontrol kecepatan)*
-   - `linear.x`, `linear.y`, `linear.z`: komponen kecepatan linear drone dalam satuan m/s.
-   - Pesan `Twist()` kosong (semua nol) dikirim pada akhir durasi gerak untuk menghentikan laju drone.
+Each waypoint target $(x_t, y_t, z_t)$ and desired yaw angle $\psi$ (degrees) are transmitted at **20 Hz**. Yaw is converted from degrees to a unit Quaternion using `tf.transformations.quaternion_from_euler(0, 0, radians(ψ))`:
 
-### Alasan Tidak Menggunakan `type_mask`
+$$
+q = \begin{bmatrix} 0 \\ 0 \\ \sin(\psi / 2) \\ \cos(\psi / 2) \end{bmatrix}
+$$
 
-Sistem ini tidak memakai `mavros_msgs/PositionTarget` maupun `type_mask` secara manual karena kontrol posisi dikirim langsung lewat `geometry_msgs/PoseStamped`. Message tersebut secara bawaan langsung menginstruksikan FCU menuju posisi dan orientasi yang ditentukan tanpa perlu menonaktifkan bit kecepatan/akselerasi.
+Convergence is evaluated against the latest pose feedback $(x, y, z)$ from `mavros/local_position/pose` using the 3D Euclidean distance:
 
-### Strategi Kontrol Hibrida (Posisi + Kecepatan)
+$$
+d = \sqrt{(x_t - x)^2 + (y_t - y)^2 + (z_t - z)^2} < \varepsilon \quad (\varepsilon = 0.3\text{ m})
+$$
 
-Misi menggabungkan dua pendekatan kontrol:
+### Open-Loop Velocity Control (`geometry_msgs/Twist`)
 
-- **Kontrol posisi (`reach_position`)** dengan *closed-loop* jarak Euclidean (`tolerance = 0.3 m`) untuk memastikan akurasi setiap *waypoint* dan kestabilan *hover*.
-- **Kontrol kecepatan (`velocity_move`)** secara *open-loop* berbasis durasi waktu untuk pergerakan dinamis sebelum kembali ke fase *hover*.
+After completing the waypoint sweep, `velocity_move()` publishes linear velocity components $(v_x, v_y, v_z)$ at **20 Hz** for a fixed interval $\Delta t = 4\text{ s}$, followed by a zero-twist message `Twist()` to halt translational velocity before entering hover hold.
+
+### Key Message Fields
+
+| Message | Field | Purpose |
+| :--- | :--- | :--- |
+| `PoseStamped` | `pose.position.{x,y,z}` | Local target coordinates (meters) |
+| `PoseStamped` | `pose.orientation.{x,y,z,w}` | Target heading represented as a Quaternion |
+| `PoseStamped` | `header.stamp` | Timestamp indicating setpoint freshness *(not explicitly populated in the current revision of `lw1_final.py`; tracked in [Future Work](../README.md#future-work))* |
+| `Twist` | `linear.{x,y,z}` | Commanded linear velocity (m/s) |
+
+### Rationale for Omitting `type_mask`
+
+Instead of publishing `mavros_msgs/PositionTarget` with explicit `type_mask` bit flags to ignore unused velocity or acceleration fields, this controller uses `geometry_msgs/PoseStamped` directly. `PoseStamped` encodes a pure position-and-orientation setpoint by default, reducing configuration complexity and avoiding bitmask misconfiguration during initial SITL validation.
 
 ---
 
-## 5. Analisis Trade-Off & Kondisi Operasional
+## 5. Trade-Off Analysis & Operational Envelope
 
-### Kelebihan
+### Strengths
 
-- **Akurasi navigasi tinggi:** feedback posisi lokal memastikan drone baru berpindah ke *waypoint* berikutnya setelah jarak error berada di bawah ambang batas toleransi.
-- **Modular & mudah diperluas:** struktur OOP (`MAVROSNode`) memisahkan logika komunikasi, navigasi, dan keamanan sehingga penambahan perilaku misi baru menjadi lebih terarah.
-- **Prosedur keamanan dasar:** callback `rospy.on_shutdown()` secara otomatis memicu perintah *landing* ketika node dihentikan.
+- **Reliable waypoint convergence:** Closed-loop Euclidean feedback prevents premature transitions to subsequent waypoints.
+- **Modular extensibility:** OOP encapsulation isolates telemetry, actuation, and safety logic inside `MAVROSNode`.
+- **Fail-safe shutdown hook:** Registering `shutdown_handler()` via `rospy.on_shutdown()` triggers automatic landing upon unexpected node termination (`Ctrl+C`).
 
-### Keterbatasan & Risiko
+### Limitations & Risks
 
-- **Pergerakan cenderung patah-patah:** pendekatan *stop-and-go* per *waypoint* membuat lintasan kurang halus dibandingkan *trajectory tracking* berbasis kecepatan/akselerasi kontinu.
-- **Risiko loop tertahan (*stuck*):** jika nilai `tolerance` diset terlalu kecil (misalnya `< 0.1 m`) sementara ada *noise* sensor atau gangguan lingkungan, kondisi `distance < tolerance` dapat gagal tercapai.
-- **Tanpa feedback jarak pada mode kecepatan:** durasi pada `velocity_move()` bersifat tetap sehingga posisi akhir dapat bervariasi bila kecepatan aktual terpengaruh angin atau inersia.
+- **Stop-and-go motion profile:** Requiring full convergence at each waypoint produces segmented motion rather than smooth continuous trajectories.
+- **Potential stall under tight tolerances:** Setting $\varepsilon < 0.1\text{ m}$ risks an indefinite wait loop in the presence of sensor noise or estimator drift, as there is currently no per-waypoint timeout.
+- **Open-loop velocity drift:** Timed `Twist` actuation lacks positional feedback, so wind or inertia will shift the final stop point.
+- **Missing startup guards:** `lw1_final.py` relies on connection polling without explicit `rospy.wait_for_service()` checks or `header.stamp` assignment.
 
-### Kondisi Operasional Ideal
+### Recommended Operational Envelope
 
-Arsitektur ini paling sesuai untuk misi yang mengutamakan presisi posisi titik, seperti *delivery* atau inspeksi area spesifik, di lingkungan dengan gangguan angin rendah (*indoor* atau cuaca tenang) dan sinyal posisi lokal/GPS yang stabil.
+Best suited for **precision point-to-point missions** (e.g., visual inspection, target-point hovering, or simulated payload delivery) in **calm outdoor or indoor environments** with stable local position estimation.

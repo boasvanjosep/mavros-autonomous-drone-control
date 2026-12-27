@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Node utama misi kontrol gerak drone otonom berbasis ROS 1 dan MAVROS.
+"""Autonomous drone motion controller node for ROS 1 and MAVROS (SITL).
 
-Menggunakan pendekatan OOP (MAVROSNode) dengan:
-- navigasi waypoint berbasis posisi & kontrol yaw (Euclidean distance feedback),
-- pergerakan berbasis kecepatan linear (Twist),
-- parameter ROS (~takeoff_altitude, ~waypoint_distance),
-- failsafe auto-landing saat node dihentikan.
+Object-oriented controller (MAVROSNode) implementing:
+- closed-loop waypoint navigation with yaw control (Euclidean distance feedback),
+- open-loop linear velocity actuation via Twist,
+- runtime ROS parameters (~takeoff_altitude, ~waypoint_distance),
+- shutdown failsafe invoking autonomous landing.
 """
 
 import math
@@ -18,7 +18,7 @@ from tf.transformations import quaternion_from_euler
 
 
 class MAVROSNode:
-    """Mengelola koneksi MAVROS, eksekusi misi, dan failsafe pendaratan."""
+    """Manages MAVROS interfaces, mission execution, and failsafe landing."""
 
     def __init__(self):
         self.target_alt = rospy.get_param('~takeoff_altitude', 5.0)
@@ -45,15 +45,15 @@ class MAVROSNode:
         rospy.on_shutdown(self.shutdown_handler)
 
     def state_cb(self, msg):
-        """Simpan status terbaru dari FCU."""
+        """Cache latest FCU connection, mode, and arming state."""
         self.current_state = msg
 
     def pose_cb(self, msg):
-        """Simpan posisi lokal terbaru drone sebagai data feedback."""
+        """Cache latest local pose feedback for Euclidean error checks."""
         self.current_pose = msg
 
     def shutdown_handler(self):
-        """Failsafe: perintahkan pendaratan otomatis saat node dihentikan."""
+        """Failsafe hook: command autonomous landing on node shutdown."""
         rospy.logwarn("EMERGENCY SHUTDOWN: Landing...")
         try:
             self.land_client(
@@ -63,7 +63,7 @@ class MAVROSNode:
             rospy.logerr("Landing gagal: %s", e)
 
     def reach_position(self, x, y, z, yaw_deg, tolerance=0.3):
-        """Gerakkan drone ke koordinat (x, y, z) dengan orientasi yaw (derajat)."""
+        """Navigate to local target (x, y, z) with yaw heading in degrees."""
         waypoint = PoseStamped()
         waypoint.pose.position.x = x
         waypoint.pose.position.y = y
@@ -92,7 +92,7 @@ class MAVROSNode:
             rate.sleep()
 
     def velocity_move(self, vx, vy, vz, time_sec):
-        """Gerakkan drone dengan kecepatan linear (m/s) selama durasi tertentu."""
+        """Publish constant linear velocity (m/s) for the given duration."""
         rospy.loginfo(f"VELOCITY MOVE: vx={vx}, vy={vy}, vz={vz} selama {time_sec}s")
         vel = Twist()
         vel.linear.x = vx
@@ -105,11 +105,11 @@ class MAVROSNode:
             self.vel_pub.publish(vel)
             rate.sleep()
 
-        # Kirim kecepatan nol untuk menghentikan pergerakan
+        # Publish zero velocity to halt motion before the next phase
         self.vel_pub.publish(Twist())
 
     def run(self):
-        """Jalankan urutan penuh misi otonom."""
+        """Execute the full autonomous mission sequence."""
         rate = rospy.Rate(20)
 
         while not rospy.is_shutdown() and not self.current_state.connected:
@@ -127,15 +127,15 @@ class MAVROSNode:
         takeoff_srv(altitude=self.target_alt)
         rospy.sleep(5)
 
-        # 3 waypoint berbeda dengan variasi sudut yaw
+        # Three yaw-swept waypoints
         self.reach_position(self.wp_dist, 0, self.target_alt, 0)
         self.reach_position(self.wp_dist, self.wp_dist, self.target_alt, 90)
         self.reach_position(0, self.wp_dist, self.target_alt, 180)
 
-        # Misi berbasis kecepatan
+        # Timed linear velocity move
         self.velocity_move(-0.5, -0.5, 0.1, 4)
 
-        # Hover di posisi akhir
+        # Hover at final position
         rospy.loginfo("Misi Selesai: Hovering")
         final_x = self.current_pose.pose.position.x
         final_y = self.current_pose.pose.position.y

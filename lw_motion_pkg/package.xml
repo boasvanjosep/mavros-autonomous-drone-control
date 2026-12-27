@@ -3,13 +3,14 @@
   <name>lw_motion_pkg</name>
   <version>0.1.0</version>
   <description>
-    ROS 1 and MAVROS package for autonomous drone motion control in SITL
-    (waypoint navigation with yaw control, velocity control, and failsafe landing).
+    ROS 1 and MAVROS package for hybrid position and velocity autonomous drone
+    motion control research in SITL (yaw-swept waypoints, velocity actuation,
+    and shutdown landing failsafe).
   </description>
 
   <maintainer email="boasj25@gmail.com">Fristian Boas</maintainer>
   <license>TODO</license>
-  <url type="repository">https://github.com/boasvanjosep/LW-Motion-25-26</url>
+  <url type="repository">https://github.com/boasvanjosep/mavros-autonomous-drone-control</url>
 
   <buildtool_depend>catkin</buildtool_depend>
 
