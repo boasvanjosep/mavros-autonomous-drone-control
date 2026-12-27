@@ -1,71 +1,37 @@
-# LW-Motion-25-26 — Kontrol Gerak Drone Otonom (ROS 1 & MAVROS)
+# LW-Motion-25-26
 
-Implementasi **Learning Week 1 (LW1)** untuk kontrol gerak drone otonom pada **SITL** (ArduPilot/PX4) menggunakan **ROS 1** dan **MAVROS**. Package `lw_motion_pkg` menyediakan simulasi misi otomatis mulai dari koneksi ke Flight Control Unit (FCU), perubahan mode ke `GUIDED`, *arming*, *takeoff*, navigasi *waypoint* berbasis posisi dengan kontrol *yaw*, pergerakan berbasis kecepatan, *hover*, hingga *failsafe landing* saat node dihentikan.
+Kontrol gerak drone otonom pada **SITL** (ArduPilot/PX4) menggunakan **ROS 1** dan **MAVROS**. Package `lw_motion_pkg` menyediakan node misi berbasis OOP (`MAVROSNode`) yang mencakup koneksi FCU, perpindahan mode ke `GUIDED`, *arming*, *takeoff*, navigasi *waypoint* dengan kontrol *yaw*, pergerakan berbasis kecepatan linear, *hover*, hingga *failsafe auto-landing* saat program dihentikan.
 
-> Repositori ini merupakan arsip publik dari branch `boas_branch` (karya **Fristian Boas**, divisi Programming Motion Drone — **Robotiik Quadcopter Team**). Seluruh struktur, kode, dan laporan praktikum telah dirapikan agar mudah dibaca.
-
-## Daftar Isi
-
-- [Fitur Utama](#fitur-utama)
-- [Alur Misi](#alur-misi)
-- [Perbandingan Script](#perbandingan-script)
-- [Parameter ROS](#parameter-ros)
-- [Topic & Service MAVROS](#topic--service-mavros)
-- [Struktur Direktori](#struktur-direktori)
-- [Cara Menjalankan](#cara-menjalankan)
-- [Laporan Praktikum](#laporan-praktikum)
-- [Lisensi & Atribusi](#lisensi--atribusi)
+> Repositori ini merupakan arsip publik dari branch `boas_branch` (karya **Fristian Boas**, Divisi Programming Motion Drone — **Robotiik Quadcopter Team**).
 
 ## Fitur Utama
 
-- **Arsitektur OOP (`MAVROSNode`)** — Membungkus *subscriber*, *publisher*, *service proxy*, dan logika misi dalam satu class modular.
-- **Navigasi Waypoint & Yaw** — Kontrol posisi menggunakan `geometry_msgs/PoseStamped` dengan konversi sudut *yaw* (derajat) ke *Quaternion* serta pengecekan jarak Euclidean menuju target.
-- **Kontrol Kecepatan** — Pergerakan linear sementara menggunakan `geometry_msgs/Twist` melalui topic `cmd_vel_unstamped`.
-- **Konfigurasi Fleksibel** — Ketinggian *takeoff* dan jarak *waypoint* dapat diatur melalui parameter ROS privat (`~takeoff_altitude`, `~waypoint_distance`).
-- **Failsafe Auto-Landing** — Callback `rospy.on_shutdown()` otomatis memanggil service `mavros/cmd/land` jika program dihentikan (`Ctrl+C` / shutdown).
+- **Arsitektur OOP (`MAVROSNode`)** — Menyatukan *subscriber*, *publisher*, *service proxy*, dan logika misi dalam satu class modular.
+- **Navigasi Waypoint & Yaw** — Kontrol posisi menggunakan `geometry_msgs/PoseStamped`, konversi *yaw* (derajat) ke *Quaternion*, dan feedback jarak Euclidean (`tolerance = 0.3 m`).
+- **Kontrol Kecepatan** — Pergerakan linear sementara menggunakan `geometry_msgs/Twist` pada topic `cmd_vel_unstamped`.
+- **Parameter ROS** — Ketinggian *takeoff* dan jarak *waypoint* dapat dikonfigurasi saat runtime (`~takeoff_altitude`, `~waypoint_distance`).
+- **Failsafe Auto-Landing** — Callback `rospy.on_shutdown()` otomatis memanggil `mavros/cmd/land` ketika node dihentikan (`Ctrl+C`).
 
 ## Alur Misi
 
-Alur eksekusi pada node utama [`lw1_final.py`](lw_motion_pkg/scripts/lw1_final.py):
-
 ```mermaid
 flowchart LR
-    A["Inisialisasi Node<br/>& Cek Koneksi FCU"] --> B["Set Mode<br/>GUIDED"]
-    B --> C["Arming Motor<br/>& Takeoff (5 m)"]
-    C --> D["Waypoint 1<br/>(d, 0, z) yaw 0°"]
-    D --> E["Waypoint 2<br/>(d, d, z) yaw 90°"]
-    E --> F["Waypoint 3<br/>(0, d, z) yaw 180°"]
-    F --> G["Velocity Move<br/>(-0.5, -0.5, 0.1) m/s · 4 s"]
+    A["Cek Koneksi FCU"] --> B["Set Mode GUIDED"]
+    B --> C["Arming & Takeoff (5 m)"]
+    C --> D["WP 1: (d, 0, z) · yaw 0°"]
+    D --> E["WP 2: (d, d, z) · yaw 90°"]
+    E --> F["WP 3: (0, d, z) · yaw 180°"]
+    F --> G["Velocity (-0.5, -0.5, 0.1) m/s · 4s"]
     G --> H["Hover di Posisi Akhir"]
-    H -. "Shutdown / Ctrl+C" .-> I["Failsafe<br/>Auto-Land"]
+    H -. "Ctrl+C / Shutdown" .-> I["Failsafe Auto-Land"]
 ```
 
-## Perbandingan Script
+## Dokumentasi
 
-| Script | Pendekatan | Fitur | Keterangan |
-| :--- | :--- | :--- | :--- |
-| [`lw1_coba.py`](lw_motion_pkg/scripts/lw1_coba.py) | Prosedural | Koneksi, `GUIDED`, *arm*, *takeoff*, 3 *waypoint* berbasis iterasi tetap (100 publish/titik) | Prototipe awal (tanpa feedback posisi, tanpa *yaw*, tanpa *velocity*, tanpa *auto-land*) |
-| [`lw1_final.py`](lw_motion_pkg/scripts/lw1_final.py) | OOP (`MAVROSNode`) | Feedback jarak Euclidean, kontrol *yaw*, kontrol kecepatan, parameter ROS, *failsafe landing* | **Script utama** yang direkomendasikan untuk dijalankan |
-
-## Parameter ROS
-
-| Parameter | Default | Deskripsi |
-| :--- | :---: | :--- |
-| `~takeoff_altitude` | `5.0` | Target ketinggian *takeoff* dan *waypoint* (meter) |
-| `~waypoint_distance` | `5.0` | Jarak sisi pola *waypoint* pada sumbu X/Y (meter) |
-
-## Topic & Service MAVROS
-
-| Nama | Jenis | Tipe Message / Service | Fungsi |
-| :--- | :--- | :--- | :--- |
-| `mavros/state` | Subscriber | `mavros_msgs/State` | Memantau status koneksi FCU dan *arming* |
-| `mavros/local_position/pose` | Subscriber | `geometry_msgs/PoseStamped` | Feedback posisi lokal (X, Y, Z) untuk perhitungan jarak Euclidean |
-| `mavros/setpoint_position/local` | Publisher | `geometry_msgs/PoseStamped` | Mengirim target posisi lokal dan orientasi *yaw* |
-| `mavros/setpoint_velocity/cmd_vel_unstamped` | Publisher | `geometry_msgs/Twist` | Mengirim perintah kecepatan linear (m/s) |
-| `mavros/set_mode` | Service | `mavros_msgs/SetMode` | Mengubah mode terbang ke `GUIDED` |
-| `mavros/cmd/arming` | Service | `mavros_msgs/CommandBool` | Mengaktifkan motor drone (*arming*) |
-| `mavros/cmd/takeoff` | Service | `mavros_msgs/CommandTOL` | Lepas landas otomatis ke ketinggian target |
-| `mavros/cmd/land` | Service | `mavros_msgs/CommandTOL` | Pendaratan otomatis sebagai *failsafe* saat shutdown |
+| Dokumen | Isi |
+| :--- | :--- |
+| [Arsitektur & Mekanisme Kontrol](docs/architecture.md) | Diagram arsitektur & *sequence*, eksplorasi plugin MAVROS, tabel topic/service, detail message, serta analisis *trade-off* |
+| [Hasil Pengujian & Catatan Pengembangan](docs/testing.md) | Tangkapan layar simulasi, log terminal lengkap, verifikasi tiap tahap misi, dan catatan teknis/*troubleshooting* |
 
 ## Struktur Direktori
 
@@ -74,69 +40,65 @@ LW-Motion-25-26/
 ├── .gitignore
 ├── README.md
 ├── docs/
-│   └── LaprakLW1.md            # Laporan praktikum LW1 (hasil eksplorasi, analisis, log uji)
+│   ├── architecture.md         # Arsitektur, eksplorasi MAVROS, & desain kontrol
+│   └── testing.md              # Hasil uji simulasi, log terminal, & catatan teknis
 └── lw_motion_pkg/              # ROS 1 Catkin package
     ├── CMakeLists.txt
     ├── package.xml
     └── scripts/
-        ├── lw1_coba.py         # Prototipe awal (prosedural)
-        └── lw1_final.py        # Script misi utama (OOP)
+        └── lw1_final.py        # Node misi utama (MAVROSNode)
 ```
 
-## Cara Menjalankan
+## Parameter ROS
+
+| Parameter | Default | Deskripsi |
+| :--- | :---: | :--- |
+| `~takeoff_altitude` | `5.0` | Target ketinggian *takeoff* dan *waypoint* (meter) |
+| `~waypoint_distance` | `5.0` | Jarak sisi lintasan *waypoint* pada sumbu X/Y (meter) |
+
+## Quick Start
 
 ### Prasyarat
 
-- **ROS 1** (Catkin workspace sudah diinisialisasi, misal `~/catkin_ws`)
+- **ROS 1** dengan Catkin workspace aktif (misal `~/catkin_ws`)
 - **MAVROS** & `mavros_msgs`
 - **Simulator SITL** ArduPilot/PX4 (misal `iq_sim` dengan Gazebo)
-- Paket ROS `geometry_msgs`, `nav_msgs`, `tf`, `tf2_geometry_msgs`
+- Dependensi ROS: `geometry_msgs`, `nav_msgs`, `tf`, `tf2_geometry_msgs`
 
-### Langkah Eksekusi
+### Instalasi & Eksekusi
 
-1. **Clone repositori ke dalam `src` workspace Catkin:**
-   ```bash
-   cd ~/catkin_ws/src
-   git clone https://github.com/boasvanjosep/LW-Motion-25-26.git
-   ```
+```bash
+# 1. Clone repositori ke workspace Catkin
+cd ~/catkin_ws/src
+git clone https://github.com/boasvanjosep/LW-Motion-25-26.git
 
-2. **Pastikan script memiliki izin eksekusi:**
-   ```bash
-   chmod +x ~/catkin_ws/src/LW-Motion-25-26/lw_motion_pkg/scripts/*.py
-   ```
+# 2. Pastikan script dapat dieksekusi
+chmod +x ~/catkin_ws/src/LW-Motion-25-26/lw_motion_pkg/scripts/lw1_final.py
 
-3. **Build dan source workspace:**
-   ```bash
-   cd ~/catkin_ws
-   catkin_make
-   source devel/setup.bash
-   ```
+# 3. Build dan source workspace
+cd ~/catkin_ws && catkin_make
+source devel/setup.bash
 
-4. **Jalankan simulator SITL dan MAVROS** (sesuaikan dengan launch file simulator yang digunakan):
-   ```bash
-   roslaunch iq_sim runway.launch
-   ```
+# 4. Jalankan simulator SITL dan MAVROS (sesuaikan launch file simulator)
+roslaunch iq_sim runway.launch
+```
 
-5. **Jalankan node misi utama** di terminal baru (pastikan workspace sudah di-*source*):
-   ```bash
-   source ~/catkin_ws/devel/setup.bash
-   rosrun lw_motion_pkg lw1_final.py
-   ```
+Pada terminal baru:
 
-   Contoh menjalankan dengan parameter kustom:
-   ```bash
-   rosrun lw_motion_pkg lw1_final.py _takeoff_altitude:=4.0 _waypoint_distance:=3.0
-   ```
+```bash
+source ~/catkin_ws/devel/setup.bash
+rosrun lw_motion_pkg lw1_final.py
+```
 
-6. Tekan `Ctrl+C` untuk menghentikan misi; node akan memicu prosedur *failsafe auto-landing*.
+Override parameter saat runtime (opsional):
 
-## Laporan Praktikum
+```bash
+rosrun lw_motion_pkg lw1_final.py _takeoff_altitude:=4.0 _waypoint_distance:=3.0
+```
 
-Dokumentasi lengkap yang mencakup hasil eksplorasi source code plugin MAVROS, analisis mekanisme kontrol, kelebihan & keterbatasan, log pengujian terminal, serta kesimpulan tersedia di:
+Tekan `Ctrl+C` untuk menghentikan misi dan memicu *failsafe auto-landing*.
 
-- [`docs/LaprakLW1.md`](docs/LaprakLW1.md)
-
-## Lisensi & Atribusi
+## Atribusi & Lisensi
 
 - **Penulis:** Fristian Boas (`boasvanjosep`) — Divisi Programming Motion Drone, **Robotiik Quadcopter Team**
 - **Lisensi:** Belum ditentukan (`TODO` di [`package.xml`](lw_motion_pkg/package.xml)). Silakan hubungi penulis atau tim asal sebelum penggunaan kembali di luar keperluan pembelajaran.

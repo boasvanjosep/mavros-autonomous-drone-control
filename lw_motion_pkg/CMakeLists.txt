@@ -18,7 +18,6 @@ include_directories(
 )
 
 catkin_install_python(PROGRAMS
-  scripts/lw1_coba.py
   scripts/lw1_final.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
