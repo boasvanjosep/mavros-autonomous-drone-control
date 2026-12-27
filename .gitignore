@@ -1,0 +1,23 @@
+# Catkin build artifacts
+build/
+devel/
+logs/
+install/
+
+# Catkin workspace metadata
+.catkin_workspace
+.catkin_tools/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# Editors / IDEs
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

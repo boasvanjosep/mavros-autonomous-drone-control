@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>lw_motion_pkg</name>
+  <version>0.1.0</version>
+  <description>
+    ROS 1 and MAVROS package for autonomous drone motion control in SITL
+    (waypoint navigation with yaw control, velocity control, and failsafe landing).
+  </description>
+
+  <maintainer email="boasj25@gmail.com">Fristian Boas</maintainer>
+  <license>TODO</license>
+  <url type="repository">https://github.com/boasvanjosep/LW-Motion-25-26</url>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <build_depend>geometry_msgs</build_depend>
+  <build_depend>mavros_msgs</build_depend>
+  <build_depend>rospy</build_depend>
+
+  <build_export_depend>geometry_msgs</build_export_depend>
+  <build_export_depend>mavros_msgs</build_export_depend>
+  <build_export_depend>rospy</build_export_depend>
+
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>mavros_msgs</exec_depend>
+  <exec_depend>rospy</exec_depend>
+
+  <depend>nav_msgs</depend>
+  <depend>tf</depend>
+  <depend>tf2_geometry_msgs</depend>
+
+  <export>
+  </export>
+</package>
